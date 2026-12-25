@@ -291,9 +291,10 @@ def read_bytes(path: str) -> bytes:
         return handle.read()
 
 
-def load_lines(path: str) -> list[bytes]:
+def load_lines(path: str, *, raw: bytes | None = None) -> list[bytes]:
     """Decompressed logical lines, without the trailing newline."""
-    raw = read_bytes(path)
+    if raw is None:
+        raw = read_bytes(path)
     text = decompress(raw) if path.endswith(".zstd") else raw
     parts = text.split(b"\n")
     if parts and parts[-1] == b"":
@@ -301,9 +302,9 @@ def load_lines(path: str) -> list[bytes]:
     return parts
 
 
-def load_events(path: str) -> tuple[list[bytes], list[dict | None], list[str]]:
+def load_events(path: str, *, raw: bytes | None = None) -> tuple[list[bytes], list[dict | None], list[str]]:
     """Return (raw_lines, parsed_objects_or_None, parse_errors)."""
-    lines = load_lines(path)
+    lines = load_lines(path, raw=raw)
     objects: list[dict | None] = []
     errors: list[str] = []
     for index, line in enumerate(lines, 1):

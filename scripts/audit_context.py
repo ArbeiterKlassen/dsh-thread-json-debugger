@@ -32,7 +32,7 @@ def human(size) -> str:
 def label_of(event: dict) -> str:
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
     if event.get("type") == "tool/result":
-        call = (data.get("message") or {}).get("toolCallId")
+        call = (S.message_of(event) or {}).get("toolCallId") or data.get("toolCallId")
         return f"result of {call}" if call else "result"
     if event.get("type") == "user/message":
         return "user turn"
@@ -45,7 +45,9 @@ def label_of(event: dict) -> str:
 
 def audit(path: str, top: int = 15) -> dict:
     raw = S.read_bytes(path)
-    lines, events, parse_errors = S.load_events(path)
+    log_bytes = len(raw)
+    lines, events, parse_errors = S.load_events(path, raw=raw)
+    del raw
     objects = [e for e in events if e and isinstance(e.get("seq"), int)]
     by_seq = {e["seq"]: e for e in objects}
 
@@ -117,25 +119,31 @@ def audit(path: str, top: int = 15) -> dict:
     )[:top]
 
     calls = {}
-    for event in objects:
-        if event.get("type") == "tool/call":
-            data = event.get("data") or {}
-            calls[data.get("callId")] = {"name": data.get("name"), "arguments": data.get("arguments") or ""}
-
     repeated = Counter()
     for event in objects:
-        if event.get("type") != "tool/result":
+        data = event.get("data")
+        if not isinstance(data, dict):
             continue
-        data = event.get("data") or {}
-        message = data.get("message") or {}
-        call = calls.get(message.get("toolCallId"))
-        if not call:
-            continue
-        key = (call["name"], call["arguments"][:400])
-        repeated[key] += 1
+        if event.get("type") == "tool/call":
+            call_id, name = data.get("callId"), data.get("name")
+            if not (isinstance(call_id, str) and call_id.strip() and isinstance(name, str) and name):
+                continue
+            args = data.get("arguments", "")
+            # Keep raw strings distinct from structured values with the same spelling.
+            raw_string = isinstance(args, str)
+            if not raw_string:
+                args = json.dumps(args, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            calls.setdefault(call_id, (name, args, raw_string))
+        elif event.get("type") == "tool/result":
+            message = S.message_of(event) or {}
+            call_id = message.get("toolCallId") or data.get("toolCallId")
+            # A tombstone also prevents replay of a complete call/result pair.
+            if isinstance(call_id, str) and calls.get(call_id) is not None:
+                repeated[calls[call_id]] += 1
+                calls[call_id] = None
     duplicates = [
         {"name": name, "count": count, "arguments": arguments[:160]}
-        for (name, arguments), count in repeated.most_common()
+        for (name, arguments, _), count in repeated.most_common()
         if count > 1
     ][:top]
 
@@ -169,7 +177,7 @@ def audit(path: str, top: int = 15) -> dict:
     return {
         "session": path,
         "sessionId": S.session_id(path),
-        "logBytes": len(raw),
+        "logBytes": log_bytes,
         "events": len(objects),
         "payloadBytes": total_log,
         "parseErrors": parse_errors,
@@ -218,8 +226,8 @@ def verdicts(result: dict) -> list[str]:
                      f"at seq {bulky[0]['seq']}")
     dups = result["duplicateToolCalls"]
     if dups:
-        lines.append(f"repeats    {len(dups)} tool call(s) issued with identical arguments "
-                     f"(worst ×{dups[0]['count']} {dups[0]['name']})")
+        lines.append(f"repeats    {len(dups)} repeated tool/argument group(s) shown "
+                     f"(most frequent ×{dups[0]['count']} {dups[0]['name']}) — review before assuming waste")
     return lines
 
 
