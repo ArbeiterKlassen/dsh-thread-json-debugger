@@ -99,4 +99,4 @@ assistant stream chunks 1.7 MiB (只占磁盘，不参与重放)
 
 ## 许可
 
-[MIT + NO CLAUDE (MITNC-1.0)](LICENSE)
+[MIT + No Capture (MITNC-1.1)](LICENSE)
